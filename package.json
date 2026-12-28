@@ -1,0 +1,52 @@
+{
+  "name": "patent-studio",
+  "version": "2.1.3",
+  "description": "专利工坊 - 本地离线专利辅助撰写软件",
+  "main": "main.js",
+  "author": "小柚",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable --x64"
+  },
+  "dependencies": {
+    "@mlightcad/libredwg-web": "^0.10.1",
+    "docx": "^9.0.3",
+    "dxf-parser": "^1.1.2",
+    "jszip": "^3.10.1",
+    "mammoth": "^1.8.0"
+  },
+  "devDependencies": {
+    "electron": "37.10.3",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.xiaoyou.patentstudio",
+    "productName": "专利工坊",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "renderer/**/*",
+      "assets/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "portable": {
+      "artifactName": "专利工坊-${version}.exe"
+    },
+    "compression": "normal"
+  }
+}

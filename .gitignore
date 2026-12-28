@@ -1,0 +1,35 @@
+# 依赖
+node_modules/
+
+# 构建产物
+dist/
+out/
+*.exe
+*.asar
+*.asar.bak*
+
+# 开发调试脚本与临时产物（源码仓库不收录）
+dev/
+.shots/
+_work/
+_trace/
+_t2/
+_t3/
+_t4/
+_t5/
+_t6/
+probe_raster*
+
+# 编辑器与系统
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+*.log
+
+# 本地配置与凭据
+.env
+.env.*
+config.local.json
+*.local.json
+交付说明-*.md

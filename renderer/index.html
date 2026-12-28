@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'">
+<title>专利工坊</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <div class="topbar">
+    <div class="brand">
+      <div class="brand-mark">专</div>
+      <span>专利工坊</span>
+    </div>
+    <div class="doc-name" id="docName">未命名工程</div>
+    <div class="topbar-spacer"></div>
+    <button class="top-btn" id="btnOpenProj" title="打开 .uwp 工程">打开工程</button>
+    <button class="top-btn" id="btnSaveProj" title="保存为 .uwp 工程">保存工程</button>
+    <button class="top-btn" id="btnExportAll" title="导出完整 docx">导出 Word</button>
+    <button class="top-btn" id="btnHelp" title="使用说明">?</button>
+    <button class="top-btn primary" id="btnNewProj">新建</button>
+  </div>
+
+  <div class="main">
+
+    <aside class="sidebar">
+      <div class="side-group-label">撰写流程</div>
+      <div id="navList"></div>
+      <div class="side-divider"></div>
+      <div class="side-group-label">素材</div>
+      <div id="litList"></div>
+    </aside>
+
+    <main class="workspace" id="workspace"></main>
+
+    <aside class="rail">
+      <div class="rail-sec">
+        <div class="rail-label">
+          <span>本地服务</span>
+          <span class="spacer"></span>
+          <span class="mini" id="btnReProbe">重新探测</span>
+        </div>
+
+        <div class="svc" id="svcLlm">
+          <div class="svc-head">
+            <span class="dot" id="dotLlm"></span>
+            <span class="svc-name">LMStudio</span>
+            <span class="svc-port">:1234</span>
+          </div>
+          <div class="svc-body" id="bodyLlm">探测中…</div>
+          <select class="svc-sel" id="selChatModel" title="文本模型"></select>
+          <select class="svc-sel" id="selVisionModel" title="视觉模型（读图）"></select>
+        </div>
+
+        <div class="svc" id="svcComfy">
+          <div class="svc-head">
+            <span class="dot" id="dotComfy"></span>
+            <span class="svc-name">ComfyUI</span>
+            <span class="svc-port">:8188</span>
+          </div>
+          <div class="svc-body" id="bodyComfy">探测中…</div>
+          <select class="svc-sel" id="selCkpt" title="底模"></select>
+        </div>
+      </div>
+
+      <div class="rail-sec">
+        <div class="rail-label">生成参数</div>
+        <div style="font-size:11px;color:var(--text-3);margin-bottom:3px;">创造性 <span id="lblTemp" style="float:right;font-family:var(--mono);">0.30</span></div>
+        <div class="slider-row">
+          <input type="range" id="rngTemp" min="0" max="100" value="30">
+        </div>
+        <div style="font-size:10px;color:var(--text-3);margin-top:4px;line-height:1.5;">低＝稳、可复现；高＝措辞灵活但易跑偏</div>
+      </div>
+
+      <div class="rail-sec">
+        <div class="rail-label">工程概况</div>
+        <div class="mini-metric"><span>附图</span><b id="mFig">0</b></div>
+        <div class="mini-metric"><span>标记</span><b id="mLabel">0</b></div>
+        <div class="mini-metric"><span>说明书字数</span><b id="mSpec">0</b></div>
+        <div class="mini-metric"><span>权利要求</span><b id="mClaim">0</b></div>
+        <div class="mini-metric"><span>检查问题</span><b id="mIssue">—</b></div>
+      </div>
+
+      <div class="rail-sec">
+        <div class="rail-label">运行日志</div>
+        <div class="log" id="logBox"></div>
+      </div>
+    </aside>
+
+  </div>
+
+  <div class="status-bar">
+    <span class="sb-item"><span class="dot" id="sbDot"></span><span id="sbText">就绪</span></span>
+    <span class="spacer"></span>
+    <span class="sb-item" id="sbModel">—</span>
+    <span class="sb-item" id="sbVer"></span>
+  </div>
+</div>
+
+<div class="modal-mask" id="modalMask">
+  <div class="modal">
+    <div class="modal-bar">
+      <b id="modalTitle" style="font-size:13px;">预览</b>
+      <span class="spacer"></span>
+      <button class="btn sm" id="modalSave">另存为</button>
+      <button class="btn sm" id="modalClose">关闭</button>
+    </div>
+    <img id="modalImg" alt="预览">
+  </div>
+</div>
+
+<div class="help-mask" id="helpMask">
+  <div class="help">
+    <div class="help-bar">
+      <b>使用说明</b>
+      <span class="help-bar-sub" id="helpSubVer">专利工坊 · 本地离线运行</span>
+      <span class="spacer"></span>
+      <button class="btn sm" id="helpClose">关闭</button>
+    </div>
+    <div class="help-main">
+      <nav class="help-nav"></nav>
+      <div class="help-body"></div>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script src="app.js"></script>
+<script src="figure.js"></script>
+<script src="pages.js"></script>
+<script src="engine.js"></script>
+<script src="help.js"></script>
+<script src="boot.js"></script>
+</body>
+</html>
