@@ -33,7 +33,8 @@ const ROLE_RULES = [
   },
   {
     role: 'clamp',
-    words: ['卡扣', '卡爪', '弹性片', '弹片', '夹持', '夹紧', '压紧', '锁扣', '扣件', '卡片'],
+    words: ['卡扣', '卡爪', '弹性片', '弹片', '夹持', '夹紧', '压紧', '锁扣', '扣件', '卡片',
+      '弹簧', '压簧', '拉簧', '扭簧', '垫片', '弹垫', '弹性件', '弹压'],
     label: '弹性夹持结构'
   },
   {
@@ -43,7 +44,7 @@ const ROLE_RULES = [
   },
   {
     role: 'fastener',
-    words: ['螺栓', '螺钉', '螺丝', '铆钉', '销轴', '销钉', '紧固件', '连接件'],
+    words: ['螺栓', '螺钉', '螺丝', '铆钉', '销轴', '销钉', '紧固件', '连接件', '螺母', '垫圈', '螺柱', '卡簧'],
     label: '紧固连接件'
   },
   {
@@ -130,9 +131,32 @@ function clean(s) {
   return String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
 }
 
-/** 部件在正文中的写法：名称+标号，如 机箱壳体1 */
+/**
+ * 部件在说明书正文中的写法：名称+标号，如 机箱壳体1
+ *
+ * 说明：说明书的附图标记直接跟在名称后、不加括号（国知局惯例，也是审查指南
+ * 第一部分第二章 7.4 节的做法）。权利要求书不一样，见 claimTag。
+ */
 function tag(name, no) {
   return `${clean(name)}${String(no)}`;
+}
+
+/**
+ * 部件在权利要求中的写法：名称+（标号），如 固定架（2）
+ *
+ * 依据《专利法实施细则》第二十二条第四款：
+ *   "权利要求中的技术特征可以引用说明书附图中相应的标记，该标记应当放在
+ *    相应的技术特征后并置于括号内，便于理解权利要求。附图标记不得解释为
+ *    对权利要求的限制。"
+ * 审查指南第一部分第二章 7.4 节也重申："这些标记应当用括号括起来"。
+ *
+ * 注意「置于括号内」是强制性的形式要求，不带括号会被指出形式缺陷。
+ * 这一点和说明书正文的写法（机箱壳体1，不加括号）不同，两条路不能混用。
+ *
+ * 另外全角与半角括号都能用，这里统一用全角，与中文正文排版一致。
+ */
+function claimTag(name, no) {
+  return `${clean(name)}（${String(no)}）`;
 }
 
 /** 从名称里去掉"一种……的"之类的修饰，得到核心对象 */
@@ -713,60 +737,110 @@ function buildClaims(disc, title, kind, labels, count) {
   const slot = find('slot');
   const clamp = find('clamp');
 
+  /* 权利要求里一律用 claimTag（带括号），与说明书正文的 tag 分开。
+   * 依据：《专利法实施细则》第二十二条第四款 —— 标记须"置于括号内"。 */
+  const T = (x) => (x ? claimTag(x.name, x.no) : '');
+  /* 取某个角色的标号写法。
+   *
+   * 关键：找不到真实构件时不能编一个出来。早期版本兜底成"所述定位安装结构""所述
+   * 支撑构件"这类角色占位词，但标记表里根本没有这个构件 —— 权利要求里凭空出现
+   * 一个未定义的部件名，属于典型的形式缺陷，审查员会直接指出。
+   * 现在返回空字符串，由调用方判断后整句跳过，宁可少写一句也不写错的。 */
+  const TR = (role) => {
+    const h = find(role);
+    return h ? claimTag(h.name, h.no) : '';
+  };
+
   const out = [];
 
   /* ---- 1. 独立权利要求 ----
    * 注意：独立权利要求里构件都是首次出现，一律不加「所述」前缀。
-   * 写成「包括所述机箱壳体1」是形式缺陷，审查员会挑。 */
+   * 写成「包括所述机箱壳体（1）」是形式缺陷，审查员会挑。 */
   const ess = [];
-  if (frame) ess.push(`${clean(frame.name)}${frame.no}`);
-  if (support) ess.push(`设于${frame ? clean(frame.name) + frame.no : '安装基础'}上的${clean(support.name)}${support.no}`);
-  if (slot) ess.push(`沿${support ? clean(support.name) + support.no : '安装方向'}间隔设置的${clean(slot.name)}${slot.no}`);
-  if (clamp) ess.push(`设于${slot ? clean(slot.name) + slot.no : '安装结构'}内侧的${clean(clamp.name)}${clamp.no}`);
+  if (frame) ess.push(T(frame));
+  if (support) ess.push(`${frame ? `设于${T(frame)}上的` : ''}${T(support)}`);
+  if (slot) ess.push(`${support ? `沿${T(support)}间隔设置的` : '间隔设置的'}${T(slot)}`);
+  /* 没有槽时不能只写"设于内侧的X" —— 内侧是谁的内侧？语义不完整，
+   * 独权里出现这种悬空限定是会被挑的。有壳就落到壳上。 */
+  if (clamp) {
+    if (slot) ess.push(`设于${T(slot)}内侧的${T(clamp)}`);
+    else if (frame) ess.push(`设于${T(frame)}内侧的${T(clamp)}`);
+    else ess.push(T(clamp));
+  }
 
   let indep;
   if (ess.length >= 3) {
     indep = `1. 一种${name}，其特征在于，包括${ess.join('、')}；` +
-      `${clamp ? `所述${clean(clamp.name)}${clamp.no}的自由端朝向${clean(slot.name)}${slot.no}的槽口，用于对被承载对象施加夹持力。` : `各构件之间通过插接定位。`}`;
+      `${clamp && slot ? `所述${T(clamp)}的自由端朝向${T(slot)}的槽口，用于对被承载对象施加夹持力。` : `各构件之间通过插接定位。`}`;
   } else {
     /* 角色识别不出来时的兜底：直接用标记表里的真实构件名，不写"主体承载构件"这类占位词 */
     const real = roles.slice(0, 4);
     if (real.length) {
-      indep = `1. 一种${name}，其特征在于，包括${real.map((r, k) =>
-        k === 0 ? `${clean(r.name)}${r.no}` : `${clean(r.name)}${r.no}`).join('、')}。`;
+      indep = `1. 一种${name}，其特征在于，包括${real.map((r) => claimTag(r.name, r.no)).join('、')}。`;
     } else {
       indep = `1. 一种${name}，其特征在于，包括主体承载件与设于其上的功能构件。`;
     }
   }
   out.push(indep);
 
-  /* ---- 2..n 从属权利要求 ---- */
+  /* ---- 2..n 从属权利要求 ----
+   * 每条都要求所依赖的真实构件存在，缺了就不写这句。
+   * 宁可少一条，也不让"所述某某结构"这种标记表里没有的名字混进权利要求。 */
   const deps = [];
 
-  if (slot) deps.push(`${clean(slot.name)}${slot.no}在${support ? clean(support.name) + support.no : '所述支撑构件'}上等间距开设，相邻两${clean(slot.name)}之间的间距与被承载对象的厚度相适配`);
-  if (clamp) deps.push(`${clean(clamp.name)}${clamp.no}的根部与${slot ? clean(slot.name) + slot.no : '所述定位安装结构'}的槽壁一体成型，其自由端向槽口内侧倾斜`);
+  if (slot) deps.push(`${T(slot)}在${support ? T(support) : '承载面上'}等间距开设，相邻两${clean(slot.name)}之间的间距与被承载对象的厚度相适配`);  /* 同角色的部件可能不止一个（比如同时有"弹性垫片"和"缓冲弹簧"）。
+   * 早期只用 find() 取第一个，后面的全被丢掉。这里改成遍历，每个都给一句。 */
+  const clamps = roles.filter((r) => r.role === 'clamp');
+  clamps.forEach((cp, k) => {
+    if (slot) {
+      deps.push(`${T(cp)}的根部与${T(slot)}的槽壁${k === 0 ? '一体成型' : '相抵接'}，其自由端向槽口内侧倾斜`);
+    } else {
+      deps.push(`${T(cp)}的一端抵靠于${frame ? T(frame) : '所述承载结构'}，另一端向被承载对象施加弹性力`);
+    }
+  });
   const stop = find('stop');
-  if (stop) deps.push(`${clean(stop.name)}${stop.no}设于${slot ? clean(slot.name) + slot.no : '所述定位安装结构'}的槽底，其凸出高度小于槽深`);
-  const conn = find('conn');
-  if (conn) deps.push(`${clean(conn.name)}${conn.no}设于${slot ? clean(slot.name) + slot.no : '所述定位安装结构'}的槽底，位置与被承载对象的插接端相对应`);
+  if (stop && slot) deps.push(`${T(stop)}设于${T(slot)}的槽底，其凸出高度小于槽深`);
+  /* conn 不强制依赖 slot。
+   * 早期写法要求必须有"槽"才写触点，结果标记表里填了"导电触点组件"却在权项里
+   * 完全消失 —— 用户填的东西不能白填。没有槽就退一步，写它与既有构件的连接。 */
+  const conns = roles.filter((r) => r.role === 'conn');
+  for (const cn of conns) {
+    if (slot) deps.push(`${T(cn)}设于${T(slot)}的槽底，位置与被承载对象的插接端相对应`);
+    else deps.push(`${T(cn)}设于${frame ? T(frame) : '所述承载结构'}内，位置与被承载对象的插接端相对应`);
+  }
   const air = find('air');
-  if (air) deps.push(`${clean(air.name)}${air.no}设于${support ? clean(support.name) + support.no : '所述支撑构件'}的上方，其横截面自进风侧向出风侧逐渐收窄`);
-  if (air) deps.push(`${clean(air.name)}${air.no}与${support ? clean(support.name) + support.no : '所述支撑构件'}的上端卡接，可整体拆卸`);
+  if (air) deps.push(`${T(air)}设于${support ? T(support) : '承载面上方'}的上方，其横截面自进风侧向出风侧逐渐收窄`);
+  if (air && support) deps.push(`${T(air)}与${T(support)}的上端卡接，可整体拆卸`);
   const heat = find('heat');
-  if (heat) deps.push(`${clean(heat.name)}${heat.no}贴合于被承载对象的背面，其延伸方向与插接方向垂直`);
-  if (heat) deps.push(`${clean(heat.name)}${heat.no}包括若干平行排列的齿片，相邻两齿片之间形成气流通道`);
+  if (heat) deps.push(`${T(heat)}贴合于被承载对象的背面，其延伸方向与插接方向垂直`);
+  if (heat) deps.push(`${T(heat)}包括若干平行排列的齿片，相邻两齿片之间形成气流通道`);
   const fan = find('fan');
-  if (fan) deps.push(`${clean(fan.name)}${fan.no}设于${frame ? clean(frame.name) + frame.no : '安装基础'}的进风侧，其出风面朝向${heat ? clean(heat.name) + heat.no : '发热区域'}`);
+  if (fan) deps.push(`${T(fan)}设于${frame ? T(frame) : '壳壁'}的进风侧${heat ? `，其出风面朝向${T(heat)}` : ''}`);
   const hole = find('hole');
-  if (hole) deps.push(`${clean(hole.name)}${hole.no}贯通${frame ? clean(frame.name) + frame.no : '安装基础'}的侧壁，沿气流方向排列成排`);
-  if (support) deps.push(`${clean(support.name)}${support.no}的横截面呈L形，其一边抵靠于被承载对象的一侧`);
-  if (frame) deps.push(`${clean(frame.name)}${frame.no}的侧壁上设有减重孔，所述减重孔与内部空间连通`);
+  if (hole) deps.push(`${T(hole)}贯通${frame ? T(frame) : '壳壁'}的侧壁，沿气流方向排列成排`);
+  if (support) deps.push(`${T(support)}的横截面呈L形，其一边抵靠于被承载对象的一侧`);
+  if (frame) deps.push(`${T(frame)}的侧壁上设有减重孔，所述减重孔与内部空间连通`);
+
+  /* 标记表里填了、但角色没认出来的部件，也要给它们位置。
+   *
+   * 之前这些一律被判成 other 然后直接丢掉 —— 用户认认真真填了六个部件，
+   * 权利要求里只出现四个，剩下两个凭空消失，这不能算"生成完整"。
+   * 这里把它们按顺序补进从属项，用中性但成立的表述（安装关系 + 功能配合），
+   * 不猜具体结构，避免编造。
+   */
+  const unroled = roles.filter((r) => !r.role || r.role === 'other' || r.role === 'board');
+  for (const r of unroled) {
+    const tag = claimTag(r.name, r.no);
+    // 交替给两种中性表述，避免整段句式雷同
+    if (unroled.indexOf(r) % 2 === 0) {
+      deps.push(`${tag}设置于${frame ? T(frame) : '所述承载结构'}上，与相邻部件之间保持定位配合`);
+    } else {
+      deps.push(`${tag}的连接端与${frame ? T(frame) : '所述承载结构'}相接，其工作端朝向被作用部位`);
+    }
+  }
 
   // 兜底，保证从属项数量够。全部用真实构件名，不许出现"所述主体承载构件"这类角色占位词。
-  const fb = (role) => {
-    const h = find(role);
-    return h ? `${clean(h.name)}${h.no}` : '';
-  };
+  const fb = (role) => TR(role);
   const fbFrame = fb('frame'), fbSupport = fb('support'), fbSlot = fb('slot'), fbClamp = fb('clamp'), fbHeat = fb('heat');
   const fallback = [
     fbClamp ? `${fbClamp}的表面设有防滑纹路` : '',
@@ -774,14 +848,40 @@ function buildClaims(disc, title, kind, labels, count) {
     fbFrame ? `${fbFrame}的底部设有加强筋` : '',
     fbSupport && fbFrame ? `${fbSupport}与${fbFrame}之间设有定位销` : '',
     fbClamp ? `${fbClamp}采用弹簧钢制成` : '',
-    fbHeat ? `${fbHeat}的齿片表面设有导热涂层` : ''
+    fbHeat ? `${fbHeat}的齿片表面设有导热涂层` : '',
+    fbFrame ? `${fbFrame}的转角处设有过渡圆角，以减小应力集中` : '',
+    fbSupport ? `${fbSupport}的安装面上设有与紧固件相配合的沉孔` : '',
+    fbSlot ? `${fbSlot}沿其长度方向的截面为梯形` : '',
+    fbHeat ? `${fbHeat}与${fbFrame || '壳体'}之间涂覆有导热硅脂` : '',
+    fbFrame ? `${fbFrame}的外壁设有加强凸筋` : '',
+    fbSupport ? `${fbSupport}由钣金一体冲压成型` : ''
   ].filter(Boolean);
 
-  let i = 0;
+  /* 两个列表各用各的游标。
+   * 早期版本共用一个 i，导致 deps 用完后 fallback 从 0 重新开始，
+   * 于是第 4 项和第 6 项一模一样 —— 权利要求书里出现两项相同是硬伤。 */
+  let di = 0;      // deps 游标
+  let fi = 0;      // fallback 游标
+  const used = new Set();  // 已用过的正文，防止重复
+
+  const pickNext = () => {
+    while (di < deps.length) {
+      const b = deps[di++];
+      if (!used.has(b)) { used.add(b); return b; }
+    }
+    let guard = 0;
+    while (fi < fallback.length * 3 && guard++ < 200) {
+      const b = fallback[fi % fallback.length];
+      fi += 1;
+      if (!used.has(b)) { used.add(b); return b; }
+    }
+    return '';
+  };
+
   for (let k = 2; k <= n; k++) {
-    let body;
-    if (i < deps.length) body = deps[i++];
-    else body = fallback[(i++ - deps.length) % fallback.length];
+    const body = pickNext();
+    // 没有可用正文就不再硬凑，避免输出空的特征
+    if (!body) break;
 
     // 引用关系形成梯度：偶数引 1，奇数引前一条
     const ref = k === 2 ? 1 : (k % 2 === 0 ? 1 : k - 1);

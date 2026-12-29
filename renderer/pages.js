@@ -86,6 +86,40 @@ function renderManual(root) {
 
   /* 附图网格、标记表、生成、采纳的逻辑全部复用原来的实现 */
   bindManualFigLogic(root);
+
+  /* 说明书里已经有这两章的话，进页面就把它们切出来填好。
+   * 不然切走再切回来，这块卡片又变空白，用户以为生成的东西没了。 */
+  if (S.specText) {
+    const fd = splitSection(S.specText, '附图说明', ['具体实施方式']);
+    const em = splitSection(S.specText, '具体实施方式', []);
+    if (fd || em) {
+      $('#outCard', root).style.display = '';
+      if (fd) $('#outFigDesc', root).value = fd;
+      if (em) $('#outEmbod', root).value = em;
+    }
+  }
+}
+
+/**
+ * 从说明书全文里切出某一章节的正文。
+ * @param {string} text 全文
+ * @param {string} title 章节标题，如"附图说明"
+ * @param {string[]} nextTitles 后面可能紧跟的其他章节标题，用于确定结束位置
+ */
+function splitSection(text, title, nextTitles) {
+  const t = String(text || '');
+  const i = t.indexOf(title);
+  if (i < 0) return '';
+  let body = t.slice(i + title.length);
+  // 去掉紧随的冒号或换行
+  body = body.replace(/^[：:\s]*\n?/, '');
+  // 找最近的后续章节
+  let end = body.length;
+  for (const nt of nextTitles) {
+    const j = body.indexOf(nt);
+    if (j >= 0 && j < end) end = j;
+  }
+  return body.slice(0, end).trim();
 }
 
 /* ---------- 模式一的实际绑定逻辑（附图清单 / 标记表 / 生成 / 采纳）---------- */
@@ -445,9 +479,33 @@ function bindManualFigLogic(root) {
     card.style.display = '';
     $('#outFigDesc', root).value = r.split.figureDesc || '';
     $('#outEmbod', root).value = r.split.embodiment || r.text;
+    /* 顺手把这两段合并进说明书并落盘。
+     * 这一页的产出本来就是说明书的两个章节，以前要用户再点一次「采纳到说明书」，
+     * 中途切页就白生成了。 */
+    mergeIntoSpec();
+    autoSave();
     if (r.usage) logLine(`tokens: 输入 ${r.usage.prompt_tokens} / 输出 ${r.usage.completion_tokens}`);
     card.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
+
+  /* 把「附图说明 + 具体实施方式」粘回说明书，替换已有的同名章节 */
+  function mergeIntoSpec() {
+    const fd = $('#outFigDesc', root).value.trim();
+    const em = $('#outEmbod', root).value.trim();
+    if (!fd && !em) return;
+    let base = S.specText || '';
+    if (fd) {
+      if (!/附图说明/.test(base)) base = base ? base + '\n\n附图说明\n' + fd : '附图说明\n' + fd;
+      else base = base.replace(/附图说明[\s\S]*?(?=具体实施方式|$)/, '附图说明\n' + fd + '\n\n');
+    }
+    if (em) {
+      if (!/具体实施方式/.test(base)) base = base + '\n\n具体实施方式\n' + em;
+      else base = base.replace(/具体实施方式[\s\S]*$/, '具体实施方式\n' + em);
+    }
+    S.specText = base;
+    S.stepDone.figures = true;
+    refreshMetrics();
+  }
 
   $('#btnCopyFig', root).onclick = () => {
     const t = `附图说明\n${$('#outFigDesc', root).value}\n\n具体实施方式\n${$('#outEmbod', root).value}`;
@@ -456,21 +514,8 @@ function bindManualFigLogic(root) {
   };
 
   $('#btnAdoptFig', root).onclick = () => {
-    const fd = $('#outFigDesc', root).value.trim();
-    const em = $('#outEmbod', root).value.trim();
-    const parts = [];
-    if (S.specText) {
-      const hasField = /技术领域/.test(S.specText);
-      parts.push(S.specText);
-    }
-    let base = S.specText || '';
-    if (!/附图说明/.test(base)) base = base ? base + '\n\n附图说明\n' + fd : '附图说明\n' + fd;
-    else base = base.replace(/附图说明[\s\S]*?(?=具体实施方式|$)/, '附图说明\n' + fd + '\n\n');
-    if (!/具体实施方式/.test(base)) base = base + '\n\n具体实施方式\n' + em;
-    else base = base.replace(/具体实施方式[\s\S]*$/, '具体实施方式\n' + em);
-    S.specText = base;
-    S.stepDone.figures = true;
-    refreshMetrics();
+    mergeIntoSpec();
+    autoSave();
     toast('已写入说明书', 'ok');
     logLine('附图内容已采纳进说明书', 'ok');
   };
@@ -548,6 +593,7 @@ PAGES.disclosure = function (root) {
     $('#dwPara', root).textContent = ta.value.split(/\n+/).filter((s) => s.trim()).length;
     S.disclosure = ta.value;
     GEN.invalidate();
+    autoSave();
   }
   ta.oninput = upd;
   upd();
@@ -663,6 +709,14 @@ PAGES.disclosure = function (root) {
     if (!S.disclosure || countChars(S.disclosure) < 60) throw new Error('交底书内容太短');
     if (!S.title) throw new Error('请填写专利名称');
 
+    /* 这会覆盖已有说明书。写之前先问一声 —— 用户辛苦改过的正文
+     * 不能因为点错一个按钮就没了。 */
+    if (S.specText && countChars(S.specText) > 200) {
+      const ok = confirm('当前已有说明书正文（约 ' + countChars(S.specText) + ' 字）。\n'
+        + '按交底书重新生成会覆盖它，且无法撤回。\n\n继续吗？');
+      if (!ok) return;
+    }
+
     const tplId = $('#dTpl', root).value;
     const tpl = S.templates.find((t) => t.id === tplId);
 
@@ -694,6 +748,12 @@ PAGES.disclosure = function (root) {
 
     $('#discOut', root).style.display = '';
     $('#taDiscOut', root).value = r.text;
+    /* 生成即写入说明书 —— 这一页的产出就是说明书正文，
+     * 以前要用户再点「采纳为说明书正文」，中途切页就前功尽弃。 */
+    S.specText = String(r.text || '').trim();
+    S.stepDone.disclosure = true;
+    refreshMetrics();
+    autoSave();
     showPostprocess(r.postprocess);
     if (r.usage) logLine(`tokens: 输入 ${r.usage.prompt_tokens} / 输出 ${r.usage.completion_tokens}`);
     $('#discOut', root).scrollIntoView({ behavior: 'smooth' });
@@ -711,6 +771,8 @@ PAGES.disclosure = function (root) {
     }));
     $('#discOut', root).style.display = '';
     $('#taDiscOut', root).value = r.text;
+    S.specText = String(r.text || '').trim();
+    autoSave();
     toast(`已润色（分 ${r.chunkCount} 段处理）`, 'ok');
   });
 
@@ -719,11 +781,17 @@ PAGES.disclosure = function (root) {
     toast('已复制', 'ok');
   };
 
+  /* 手改也留住 */
+  const taDiscOut = $('#taDiscOut', root);
+  taDiscOut.oninput = () => { S.specText = taDiscOut.value.trim(); autoSave(); };
+  taDiscOut.onchange = () => { S.specText = taDiscOut.value.trim(); refreshMetrics(); autoSave(); };
+
   $('#btnAdoptDisc', root).onclick = () => {
     S.specText = $('#taDiscOut', root).value.trim();
     S.stepDone.disclosure = true;
     GEN.invalidate();
     refreshMetrics();
+    autoSave();
     toast('已采纳为说明书正文', 'ok');
   };
 
@@ -798,6 +866,7 @@ PAGES.abstract = function (root) {
   const upd = () => {
     S.abstractText = ta.value;
     $('#absCount', root).textContent = countChars(ta.value);
+    autoSave();
   };
   ta.oninput = upd;
   ta.onchange = () => { upd(); refreshMetrics(); };
@@ -908,6 +977,7 @@ PAGES.spec = function (root) {
     $$('.sec-chip', $('#specChips', root)).forEach((el, i) => {
       el.classList.toggle('on', ps[i].has);
     });
+    autoSave();
   };
   ta.oninput = upd;
   ta.onchange = () => { upd(); refreshMetrics(); };
@@ -1023,6 +1093,19 @@ PAGES.claims = function (root) {
     <div id="claimWarn" style="margin-top:8px"></div>
   </div>`;
 
+  const $claimOut = $('#claimOut', root);
+  const $taClaimOut = $('#taClaimOut', root);
+  const claimCnt = countClaims(S.claimsText || '');
+
+  /* 已有内容就直接展开，不要等用户再点一次生成。
+   * 这是"切页丢内容"的另一半原因：数据其实还在 S 里，
+   * 但卡片默认 display:none，切回来看着就是空的。 */
+  if (S.claimsText) {
+    $claimOut.style.display = '';
+    $taClaimOut.value = S.claimsText;
+    $('#claimCnt', root).textContent = claimCnt + ' 项';
+  }
+
   $('#cSource', root).onchange = () => {
     $('#cManualBox', root).style.display = $('#cSource', root).value === 'manual' ? '' : 'none';
   };
@@ -1050,6 +1133,7 @@ PAGES.claims = function (root) {
         count,
         kind: S.kind,
         model: S.chatModel,
+        labels: S.labels,
         temperature: S.opts.temperature * 0.9
       }));
     } else {
@@ -1071,29 +1155,47 @@ PAGES.claims = function (root) {
       if (!S.labels.length) r.problems = ['离线模式建议先填附图标记表，否则权利要求只能用通用表述'];
     }
 
-    $('#claimOut', root).style.display = '';
-    $('#taClaimOut', root).value = r.text;
+    $claimOut.style.display = '';
+    $taClaimOut.value = r.text;
+    /* 生成即保存。早期版本只写进界面、要用户再点「采纳」才落地，
+     * 用户切到别的流程再回来，内容就没了 —— 这不符合任何人的预期。 */
+    S.claimsText = String(r.text || '').trim();
+    S.stepDone.claims = !!S.claimsText;
     $('#claimCnt', root).textContent = (r.items || []).length + ' 项';
     const w = $('#claimWarn', root);
     if (r.problems && r.problems.length) {
       w.innerHTML = `<div class="issue warn"><span class="lv">注意</span><div class="body"><div class="rule">结构校验</div><div class="detail">${r.problems.map(esc).join('；')}</div></div></div>`;
     } else w.innerHTML = '';
     if (r.usage) logLine(`tokens: 输入 ${r.usage.prompt_tokens} / 输出 ${r.usage.completion_tokens}`);
-    $('#claimOut', root).scrollIntoView({ behavior: 'smooth' });
+    refreshMetrics();
+    autoSave();
+    $claimOut.scrollIntoView({ behavior: 'smooth' });
   }
 
   bindGenBtn($('#btnGenClaim', root), () => gen(false));
   bindGenBtn($('#btnClaimFromScratch', root), () => gen(true));
+
+  /* 手改也要留住 */
+  const taClaim = $taClaimOut;
+  const syncClaim = () => {
+    S.claimsText = taClaim.value.trim();
+    S.stepDone.claims = !!S.claimsText;
+    $('#claimCnt', root).textContent = countClaims(taClaim.value) + ' 项';
+    autoSave();
+  };
+  taClaim.oninput = syncClaim;
+  taClaim.onchange = () => { syncClaim(); refreshMetrics(); };
 
   $('#btnCopyClaim', root).onclick = () => {
     navigator.clipboard.writeText($('#taClaimOut', root).value);
     toast('已复制', 'ok');
   };
   $('#btnAdoptClaim', root).onclick = () => {
-    S.claimsText = $('#taClaimOut', root).value.trim();
+    syncClaim();
     S.stepDone.claims = true;
     GEN.invalidate();
     refreshMetrics();
+    autoSave();
     toast('已采纳权利要求书', 'ok');
   };
 };
@@ -1192,12 +1294,28 @@ PAGES.title = function (root) {
     el.onclick = () => go(el.dataset.go);
   });
 
+  /* 已有内容就直接展开。
+   * 卡片默认 display:none，用户切走再切回来看到的是空白框，
+   * 会以为"内容没了" —— 其实数据一直在 S 里，只是没往界面填。 */
+  if (S.specText || S.claimsText) {
+    $('#titleOut', root).style.display = '';
+    $('#taTitleSpec', root).value = S.specText || '';
+    $('#taTitleClaim', root).value = S.claimsText || '';
+  }
+
   bindGenBtn($('#btnGenTitle', root), async () => {
     S.title = $('#tTitle', root).value.trim();
     S.field = $('#tField', root).value.trim();
     S.coreIdea = $('#tIdea', root).value.trim();
     S.kind = $('#tKind', root).value;
     if (!S.title) throw new Error('请填写专利名称');
+
+    // 覆盖已有说明书前先问一声
+    if (S.specText && countChars(S.specText) > 200) {
+      const ok = confirm('当前已有说明书正文（约 ' + countChars(S.specText) + ' 字）。\n'
+        + '重新生成会覆盖它，且无法撤回。\n\n继续吗？');
+      if (!ok) return;
+    }
 
     logLine('开始按名称生成全文…');
     let r;
@@ -1231,9 +1349,25 @@ PAGES.title = function (root) {
     $('#titleOut', root).style.display = '';
     $('#taTitleSpec', root).value = r.specText || '';
     $('#taTitleClaim', root).value = r.claimsText || '';
+    /* 生成即落地，不等用户点采纳 —— 否则切页就丢 */
+    if (r.specText) S.specText = String(r.specText).trim();
+    if (r.claimsText) S.claimsText = String(r.claimsText).trim();
+    if (r.abstractText) S.abstractText = String(r.abstractText).trim();
+    S.stepDone.title = true;
+    refreshMetrics();
+    autoSave();
     if (r.usage) logLine(`tokens: 输入 ${r.usage.prompt_tokens} / 输出 ${r.usage.completion_tokens}`);
     $('#titleOut', root).scrollIntoView({ behavior: 'smooth' });
   });
+
+  /* 输出框手改也留住 */
+  [['#taTitleSpec', 'specText'], ['#taTitleClaim', 'claimsText'], ['#taTitleAbs', 'abstractText']]
+    .forEach(([sel, key]) => {
+      const el = $(sel, root);
+      if (!el) return;
+      el.oninput = () => { S[key] = el.value; autoSave(); };
+      el.onchange = () => { S[key] = el.value; refreshMetrics(); autoSave(); };
+    });
 
   $('#btnTitleAdopt', root).onclick = () => {
     S.specText = $('#taTitleSpec', root).value.trim();
@@ -1346,6 +1480,7 @@ PAGES.check = function (root) {
     const claim = $('#ckClaim', root).value;
     const abs = $('#ckAbs', root).value;
     S.specText = spec; S.claimsText = claim; S.abstractText = abs;
+    autoSave();
     GEN.invalidate();
     const r = unwrap(await window.api.check.run({
       title: S.title, specText: spec, claimsText: claim, abstractText: abs,
@@ -1383,6 +1518,7 @@ PAGES.check = function (root) {
       S[key] = v;
       GEN.invalidate();     // 素材变了，离线缓存得作废
       refreshMetrics();
+      autoSave();
     };
   });
 

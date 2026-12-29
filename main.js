@@ -104,7 +104,9 @@ ipcMain.handle('offline:write', wrap((req) => {
   const inj = patent.injectLabels(raw.specText, req.labels || []);
   const soft = patent.softenFabricatedNumbers(inj.text);
   const specText = soft.text;
-  const claimsText = patent.injectLabels(raw.claimsText, req.labels || [], { repeat: true }).text;
+  /* 权利要求书引用附图标记要带括号（专利法实施细则第二十二条第四款），
+   * 说明书正文不带。两条路共用 injectLabels，用 bracket 分开。 */
+  const claimsText = patent.injectLabels(raw.claimsText, req.labels || [], { repeat: true, bracket: true }).text;
   // 后处理可能引入新问题，成品出口再统一查一遍（不是查 raw，是查最终交付的文本）
   const defects = offline.lintOutput({ specText, claimsText, labels: req.labels || [] });
   return {
@@ -334,6 +336,50 @@ ipcMain.handle('store:loadTemplates', wrap(async () => readTplStore()));
 ipcMain.handle('store:saveTemplates', wrap(async (req) => {
   const p = writeTplStore(req || {});
   return { path: p, count: (req && req.templates || []).length };
+}));
+
+/* ================= 草稿自动保存 =================
+ * 用户反馈：切到别的流程再回来，刚生成的内容就没了。
+ * 根因是生成结果只写进界面、没落到状态里，切页重建 DOM 自然就空了。
+ *
+ * 状态同步那一层在渲染进程修，这里再兜一层：把当前快照每 1.5 秒静默写盘一次，
+ * 存到 userData/draft.json。这样即使软件被强杀、断电、或者用户忘了点保存，
+ * 下次打开还能接上。与「工程另存为 .uwp」互不影响。
+ */
+function draftFile() {
+  return path.join(app.getPath('userData'), 'draft.json');
+}
+
+ipcMain.handle('store:saveDraft', wrap(async (req) => {
+  const p = draftFile();
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, JSON.stringify(req && req.data ? req.data : {}, null, 2), 'utf8');
+  return { path: p };
+}));
+
+ipcMain.handle('store:loadDraft', wrap(async () => {
+  try {
+    const p = draftFile();
+    if (!fs.existsSync(p)) return { has: false, data: null };
+    const raw = fs.readFileSync(p, 'utf8');
+    const j = JSON.parse(raw);
+    // 空对象不算草稿，避免每次启动都提示「恢复上次」
+    const has = j && typeof j === 'object' && Object.keys(j).length > 0;
+    return { has, data: has ? j : null, path: p };
+  } catch (e) {
+    console.error('[DRAFT] 读取失败', e.message);
+    return { has: false, data: null };
+  }
+}));
+
+ipcMain.handle('store:clearDraft', wrap(async () => {
+  try {
+    const p = draftFile();
+    if (fs.existsSync(p)) fs.unlinkSync(p);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
 }));
 
 /* ================= 工程 ================= */

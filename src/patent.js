@@ -187,10 +187,51 @@ async function fromDisclosure(req = {}) {
 
 /* ---------- 3. 权利要求书 ---------- */
 
-async function claims(req = {}) {
-  const { title, specText, disclosure, count = 8, kind = 'utility', model, temperature = 0.28 } = req;
+/**
+ * 把权利要求里的附图标记强制规范成"名称（数字）"。
+ *
+ * 为什么要这一道：提示词里写了要求，但模型经常不照做 —— 实测本地 14B 会写成
+ * "固定架2"，甚至同一个词前面带括号后面不带。只靠提示词不可靠，这里按标记表
+ * 做一遍确定性替换，模型听不听话都能保证格式对。
+ *
+ * 依据《专利法实施细则》第二十二条第四款：标记须"置于括号内"。
+ *
+ * 做法：用标记表里的真实部件名 + 编号构造匹配，只对"名称紧跟该编号且尚未带
+ * 括号"的写法补括号。编号必须来自标记表，避免把"图2""权利要求2"误伤。
+ */
+function normalizeClaimLabels(text, labels) {
+  const list = Array.isArray(labels) ? labels.filter((l) => l && l.name && l.no != null) : [];
+  if (!list.length) return { text: String(text || ''), fixed: 0 };
 
-  const pr = P.claimsPrompt({ title, specText, disclosure, count, kind });
+  let s = String(text || '');
+  let fixed = 0;
+
+  // 长名称优先替换，避免"压力传感器"被"传感器"抢先匹配掉一半
+  const sorted = list.slice().sort((a, b) => String(b.name).length - String(a.name).length);
+
+  for (const l of sorted) {
+    const nm = String(l.name).replace(/\s+/g, '');
+    const no = String(l.no);
+    if (!nm) continue;
+
+    // 已经带括号的（全角或半角）先跳过，不做二次包裹
+    // 匹配：名称 + 可选空白 + 该编号，且编号后面不能是数字或右括号
+    const esc = nm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`${esc}\\s*${no}(?![\\d）)])`, 'g');
+    s = s.replace(re, () => { fixed += 1; return `${nm}（${no}）`; });
+  }
+
+  // 把"（（2））"这类重复括号收一下
+  s = s.replace(/（\s*（(\d{1,3})）\s*）/g, '（$1）');
+  s = s.replace(/（\s*(\d{1,3})\s*）/g, '（$1）');
+
+  return { text: s, fixed };
+}
+
+async function claims(req = {}) {
+  const { title, specText, disclosure, count = 8, kind = 'utility', model, temperature = 0.28, labels = [] } = req;
+
+  const pr = P.claimsPrompt({ title, specText, disclosure, count, kind, labels });
   const r = await callModel({
     model, system: pr.system, user: pr.user,
     temperature, maxTokens: 5000
@@ -200,9 +241,15 @@ async function claims(req = {}) {
   // 去掉模型可能加上的标题
   text = text.replace(/^#*\s*权利要求书\s*\n+/i, '');
 
+  const problems = [];
+
+  // 附图标记格式兜底：按标记表强制补括号，不依赖模型是否遵守提示词
+  const nrm = normalizeClaimLabels(text, labels);
+  text = nrm.text;
+  if (nrm.fixed) problems.push(`已自动为 ${nrm.fixed} 处附图标记补上括号`);
+
   // 校验编号连续性
   const nums = (text.match(/^\s*(\d+)[.．、]/gm) || []).map((s) => parseInt(s, 10));
-  const problems = [];
   if (!nums.length) problems.push('未识别到"1."格式的编号');
   else {
     const expect = nums.map((_, i) => i + 1);
@@ -430,7 +477,9 @@ ${String(specText).slice(0, 5000)}`,
  *
  * @param {string} text  说明书正文
  * @param {Array}  labels [{no:'3', name:'承载架立柱'}]
- * @param {object} opt   { repeat:false 是否每次出现都补编号 }
+ * @param {object} opt
+ *   repeat  {boolean} 是否每次出现都补编号
+ *   bracket {boolean} 补出来的标号要不要带括号（权利要求书为 true）
  */
 function injectLabels(text, labels, opt = {}) {
   if (!text || !labels || !labels.length) return { text, added: [], missed: [] };
@@ -472,19 +521,30 @@ function injectLabels(text, labels, opt = {}) {
       const name = String(l.name || '').trim();
       if (!name) continue;
 
-      // 名称已带编号（"立柱3"）→ 记录已存在，不再重复添加
-      const withNo = new RegExp(escapeRe(name) + '\\s*' + escapeRe(no) + '(?!\\d)', 'g');
-      if (withNo.test(ln)) {
+      /* 已经标过号的三种写法都要认，否则会重复注入：
+       *   权利要求书  固定架（2）   ← 离线和在线模型给权利要求用的格式
+       *   说明书正文  固定架2       ← 本实用新型正文的写法
+       *   半角括号    固定架(2)     ← 模型偶尔吐半角
+       * 只认最后一种的话，权利要求里正确的「固定架（2）」会被当成没标号，
+       * 再注入一次变成「固定架2（2）」—— 我第一版就是这么错的。 */
+      const esc = escapeRe(name);
+      const bracketed = new RegExp(esc + '\\s*[（(]\\s*' + escapeRe(no) + '\\s*[）)](?!\\d)');
+      const bare = new RegExp(esc + '\\s*' + escapeRe(no) + '(?!\\d)');
+      if (bracketed.test(ln) || bare.test(ln)) {
         if (!added.includes(no)) added.push(no);
         continue;
       }
 
       // 找到名称出现位置，在首次（或每次）出现后插入编号
-      const nameRe = new RegExp(escapeRe(name), 'g');
+      const nameRe = new RegExp(esc, 'g');
       if (!nameRe.test(ln)) { continue; }
 
       // 只处理短名称，长名称容易误伤
       if (name.length > 8) continue;
+
+      /* 权利要求书里的标号必须带括号（专利法实施细则第二十二条第四款），
+       * 说明书正文里不带括号。同一个函数两边都用，靠这个开关区分。 */
+      const wrap = opt.bracket ? `（${no}）` : no;
 
       let count = 0;
       ln = ln.replace(nameRe, (m, offset, full) => {
@@ -493,8 +553,9 @@ function injectLabels(text, labels, opt = {}) {
         // 后面紧跟数字的不要重复加
         const after = full.slice(offset + m.length, offset + m.length + 3);
         if (/^\d/.test(after)) return m;
-        // 后面紧跟"的"且前面是数量词时也跳过（如"两个立柱的"）
-        return m + no;
+        // 后面已经有括号数字的也不要再加
+        if (/^\s*[（(]\s*\d+\s*[）)]/.test(after)) return m;
+        return m + wrap;
       });
 
       if (count > 0 && !added.includes(no)) added.push(no);
@@ -502,13 +563,13 @@ function injectLabels(text, labels, opt = {}) {
     res.push(ln);
   }
 
-  // 统计完全没出现的部件
+  // 统计完全没出现的部件（带括号与不带括号都算出现）
   const body = res.join('\n');
   for (const l of labels) {
     const no = String(l.no);
-    if (!new RegExp(escapeRe(String(l.name || '')) + '\\s*' + escapeRe(no) + '(?!\\d)').test(body)) {
-      missed.push({ no, name: l.name });
-    }
+    const esc = escapeRe(String(l.name || ''));
+    const seen = new RegExp(esc + '\\s*(?:[（(]\\s*' + escapeRe(no) + '\\s*[）)]|' + escapeRe(no) + '(?!\\d))');
+    if (!seen.test(body)) missed.push({ no, name: l.name });
   }
 
   return { text: res.join('\n'), added, missed };
@@ -701,5 +762,6 @@ module.exports = {
   fromFigures, fromDisclosure, claims, fromTitle, polish,
   recognizeFigure, makeAbstract,
   parseClaims, splitFullDoc, clean, splitByLength, parseJsonLoose,
-  injectLabels, softenFabricatedNumbers, auditLabels, stripPhantomRefs
+  injectLabels, softenFabricatedNumbers, auditLabels, stripPhantomRefs,
+  normalizeClaimLabels
 };

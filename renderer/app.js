@@ -1,3 +1,40 @@
+/* ============ 草稿自动保存 ============
+ * 用户反馈：切到别的流程再回来，刚生成的内容就没了。
+ *
+ * 两道保险，缺一不可：
+ *   ① 状态层：生成即刻写进 S，切页重建 DOM 后能读回来（各页面自己负责）
+ *   ② 落盘层：把快照防抖写进 userData/draft.json，关软件/断电也能接上
+ *
+ * 这里只做第 ② 层。写成防抖是因为附图带 dataUrl，快照动辄几 MB，
+ * 每次按键都写盘会把主进程拖死。
+ */
+let _autoSaveTimer = null;
+
+function autoSave() {
+  if (_autoSaveTimer) clearTimeout(_autoSaveTimer);
+  _autoSaveTimer = setTimeout(async () => {
+    _autoSaveTimer = null;
+    try {
+      if (!window.api || !window.api.store || !window.api.store.saveDraft) return;
+      await window.api.store.saveDraft({ data: snapshot() });
+    } catch (e) {
+      // 自动保存失败不该打断用户，记一行就算
+      try { logLine('草稿自动保存失败：' + (e && e.message ? e.message : e)); } catch (_) {}
+    }
+  }, 1200);
+}
+
+/* 立即落盘，不等防抖 —— 导出前、关窗口前用 */
+async function autoSaveNow() {
+  if (_autoSaveTimer) { clearTimeout(_autoSaveTimer); _autoSaveTimer = null; }
+  try {
+    if (!window.api || !window.api.store || !window.api.store.saveDraft) return;
+    await window.api.store.saveDraft({ data: snapshot() });
+  } catch (e) {
+    /* 忽略：落盘失败不影响当前会话 */
+  }
+}
+
 /* ============ 全局状态 ============ */
 const S = {
   projName: '未命名工程',

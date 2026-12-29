@@ -107,6 +107,33 @@
 
   // 初始渲染
   await loadTemplates();       // 先读已保存的模板，界面才有东西显示
+
+  /* 恢复上次的草稿。
+   *
+   * 必须放在 go('title') 之前 —— 页面一旦渲染出来就是空的，
+   * 事后再灌数据会残留空状态，用户看着以为没恢复。
+   *
+   * 注意 IPC 一律返回 {ok, data} 信封，要用 unwrap() 拆开。
+   * 直接读 d.has 会永远拿到 undefined，恢复功能静默失效 —— 这个坑踩过。 */
+  try {
+    const d = unwrap(await window.api.store.loadDraft());
+    if (d && d.has && d.data) {
+      const hasContent = !!(d.data.title || d.data.specText || d.data.claimsText
+        || d.data.abstractText || d.data.disclosure
+        || (Array.isArray(d.data.figures) && d.data.figures.length));
+      if (hasContent) {
+        restore(d.data);
+        S.page = 'title';
+        logLine('已恢复上次未保存的草稿（' + (d.data.savedAt || '时间未知') + '）', 'ok');
+        setTimeout(() => {
+          toast('已恢复上次编辑的内容', 'ok', 5000);
+        }, 700);
+      }
+    }
+  } catch (e) {
+    logLine('草稿恢复失败：' + (e && e.message ? e.message : e), 'wn');
+  }
+
   go('title');
   setStatus('正在探测本地服务…', 'wait');
   await probeAll();

@@ -342,14 +342,39 @@ const RULES = [
   },
   {
     id: 'bracket-label',
-    level: 'info',
-    rule: '附图标记格式不统一',
+    level: 'warn',
+    rule: '权利要求书的附图标记未加括号',
     run(ctx) {
-      const m = ctx.fullText.match(/[\u4e00-\u9fa5]{2,8}（\d{1,3}）/g) || [];
-      if (m.length > 0) {
-        return [{ detail: `存在 ${m.length} 处"部件（数字）"带括号写法，专利文本通常直接写"部件1"不加括号`, context: m.slice(0, 3).join(' / ') }];
+      /* 依据《专利法实施细则》第二十二条第四款：权利要求中的附图标记应当放在
+       * 相应技术特征后"并置于括号内"。审查指南第一部分第二章 7.4 节重申。
+       *
+       * 只有权利要求书需要括号；说明书正文写"机箱壳体1"不加括号是对的。
+       * 因此本规则只扫 claimsText，不去动说明书。
+       *
+       * 判定方式：权利要求里出现"部件名+裸数字"（数字后紧跟非括号字符）即报警。
+       * 排除英文缩写与已知的引用语（如"权利要求1所述的"、"图1"）。 */
+      const text = String(ctx.claimsText || '');
+      if (!text.trim()) return [];
+
+      // 先摘掉合理出现裸数字的地方，避免误报
+      const masked = text
+        .replace(/权利要求\s*\d+/g, '权利要求X')   // 引用权项编号
+        .replace(/图\s*\d+/g, '图X')               // 图号
+        .replace(/步骤\s*[A-Z\d]+/g, '步骤X');      // 方法类权项的步骤号
+
+      // 中文部件名后紧跟 1~3 位数字、且数字后面不是"）" —— 就是漏了括号
+      const bad = [];
+      const re = /([\u4e00-\u9fa5]{2,10})(\d{1,3})(?![\d）)])/g;
+      let m;
+      while ((m = re.exec(masked)) !== null) {
+        bad.push(`${m[1]}${m[2]}`);
+        if (bad.length >= 20) break;
       }
-      return [];
+      if (!bad.length) return [];
+      return [{
+        detail: `权利要求中有 ${bad.length} 处附图标记未加括号。依《专利法实施细则》第二十二条，权利要求书中的标记应为"部件名（数字）"`,
+        context: bad.slice(0, 5).join(' / ')
+      }];
     }
   },
 

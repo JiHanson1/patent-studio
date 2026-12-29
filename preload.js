@@ -38,7 +38,10 @@ contextBridge.exposeInMainWorld('api', {
   },
   store: {
     loadTemplates: () => invoke('store:loadTemplates'),
-    saveTemplates: (req) => invoke('store:saveTemplates', req)
+    saveTemplates: (req) => invoke('store:saveTemplates', req),
+    saveDraft: (req) => invoke('store:saveDraft', req),
+    loadDraft: () => invoke('store:loadDraft'),
+    clearDraft: () => invoke('store:clearDraft')
   },
   docx: {
     pickImage: () => invoke('docx:pickImage'),
